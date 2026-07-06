@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# WorkAdventure office self-host — cloud-init bootstrap.
+# Installs Docker, downloads the PINNED production compose + env template from the
+# WorkAdventure repo, applies our overrides, and brings the stack up.
+# Rendered by Terraform (templatefile). $${...} escapes are literal shell/compose.
+set -euxo pipefail
+
+WA_VERSION="${wa_version}"
+APP_DIR="/opt/workadventure"
+RAW="https://raw.githubusercontent.com/workadventure/workadventure/$${WA_VERSION}"
+
+export DEBIAN_FRONTEND=noninteractive
+
+# --- 1. Install Docker Engine + compose plugin (official repo) ---------------
+apt-get update -y
+apt-get install -y ca-certificates curl gnupg
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /etc/apt/keyrings/docker.gpg
+chmod a+r /etc/apt/keyrings/docker.gpg
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$${VERSION_CODENAME}") stable" \
+  > /etc/apt/sources.list.d/docker.list
+apt-get update -y
+apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+systemctl enable --now docker
+
+# --- 2. Fetch the pinned production compose + env template -------------------
+mkdir -p "$${APP_DIR}"
+cd "$${APP_DIR}"
+curl -fsSL "$${RAW}/contrib/docker/docker-compose.prod.yaml" -o docker-compose.yaml
+curl -fsSL "$${RAW}/contrib/docker/.env.prod.template"      -o .env
+
+# --- 3. Fix the OIDC redirect trailing-slash gotcha --------------------------
+# The stock prod compose sets PUSHER_URL=https://$${DOMAIN}/ (trailing slash),
+# which makes the derived OIDC redirect URI https://<domain>//openid-callback
+# (double slash) — Google rejects that. Strip the trailing slash so the redirect
+# is the clean https://<domain>/openid-callback.
+sed -i 's#PUSHER_URL=https://$${DOMAIN}/#PUSHER_URL=https://$${DOMAIN}#' docker-compose.yaml
+
+# --- 4. Append our overrides to .env (later keys win over the template) ------
+cat >> .env <<'WA_ENV'
+
+# ================= Terraform-managed overrides =================
+VERSION=${wa_version}
+DOMAIN=${domain}
+ACME_EMAIL=${acme_email}
+SECRET_KEY=${secret_key}
+START_ROOM_URL=${start_room_url}
+DATA_DIR=/opt/workadventure/wa
+
+# map-storage (Basic auth for the map editor)
+MAP_STORAGE_ENABLE_BASIC_AUTHENTICATION=true
+MAP_STORAGE_AUTHENTICATION_USER=${map_storage_auth_user}
+MAP_STORAGE_AUTHENTICATION_PASSWORD=${map_storage_auth_password}
+
+# Auth / SSO (Google Workspace OIDC)
+DISABLE_ANONYMOUS=${disable_anonymous}
+OPENID_CLIENT_ISSUER=https://accounts.google.com
+OPENID_CLIENT_ID=${oidc_client_id}
+OPENID_CLIENT_SECRET=${oidc_client_secret}
+OPENID_SCOPE=openid email profile
+OPENID_USERNAME_CLAIM=${oidc_username_claim}
+OPENID_PROMPT=select_account
+
+# Map editor access
+ENABLE_MAP_EDITOR=true
+MAP_EDITOR_ALLOW_ALL_USERS=${map_editor_allow_all_users}
+MAP_EDITOR_ALLOWED_USERS=${map_editor_allowed_users}
+
+# WebRTC / TURN (co-located Coturn uses a static auth secret)
+MAX_PER_GROUP=${max_per_group}
+STUN_SERVER=${stun_server}
+TURN_STATIC_AUTH_SECRET=${turn_static_auth_secret}
+TURN_SERVER=turn:${domain}:3478,turns:${domain}:5349
+WA_ENV
+
+# --- 5. Bring up the stack ---------------------------------------------------
+# NOTE: This starts the WorkAdventure core stack only. A co-located Coturn is
+# NOT started here — deploy Coturn separately (its own compose/container) using
+# the same TURN_STATIC_AUTH_SECRET and the UDP relay range opened in the
+# security group. See docs/OFFICE_DEPLOYMENT.md section 4.
+docker compose up -d
+
+echo "WorkAdventure bootstrap complete for ${domain} (version ${wa_version})."

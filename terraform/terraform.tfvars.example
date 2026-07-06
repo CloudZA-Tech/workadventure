@@ -1,0 +1,45 @@
+# Copy to terraform.tfvars and fill in. Do NOT commit terraform.tfvars (it holds secrets).
+# Generate secrets with: openssl rand -hex 32
+
+# --- Required ---------------------------------------------------------------
+aws_region = "eu-west-1"
+domain     = "work.ourcompany.com"          # must resolve to the instance for TLS
+acme_email = "it@ourcompany.com"
+
+wa_version = "v1.31.0"                       # pin a real release tag, NOT "master"
+
+secret_key                = "REPLACE_WITH_openssl_rand_hex_32"
+map_storage_auth_password = "REPLACE_WITH_STRONG_PASSWORD"
+
+# --- SSH access (strongly recommended) --------------------------------------
+key_name        = "my-ec2-keypair"          # an EXISTING EC2 key pair name
+ssh_admin_cidrs = ["203.0.113.10/32"]        # your office/admin public IP(s)
+
+# --- Sizing (defaults are fine for < 25 users) ------------------------------
+# instance_type       = "t3.medium"
+# root_volume_size_gb = 30
+
+# --- DNS (optional): let Terraform manage the A record ----------------------
+# route53_zone_id = "Z0123456789ABCDEFGHIJ"
+
+# --- Google Workspace SSO (optional) ----------------------------------------
+# Leave oidc_client_id empty to run with anonymous access first, then fill in.
+# Register the redirect URI shown in `terraform output oidc_redirect_uri` in the
+# Google OAuth client, and set the consent screen to "Internal" to restrict to
+# your Workspace domain.
+# oidc_client_id            = "1234567890-abcdef.apps.googleusercontent.com"
+# oidc_client_secret        = "GOCSPX-xxxxxxxxxxxxxxxxxxxx"
+# disable_anonymous         = true
+# oidc_username_claim       = "name"
+# map_editor_allow_all_users = false
+# map_editor_allowed_users   = "alice@ourcompany.com,bob@ourcompany.com"
+
+# --- Coturn (co-located TURN for reliable WebRTC) ---------------------------
+# Generate a static secret and deploy a Coturn container using the SAME secret.
+# turn_static_auth_secret = "REPLACE_WITH_openssl_rand_hex_32"
+# coturn_udp_relay_min    = 49160
+# coturn_udp_relay_max    = 49200
+
+# --- Room API (leave off unless you use it) ---------------------------------
+# enable_room_api = false
+# room_api_cidrs  = []
